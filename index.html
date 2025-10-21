@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Taller Servicios Web Geográficos</title>
+
+  <!-- CSS Leaflet -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+    }
+    #map { width: 100%; height: 100%; }
+
+    #titulo {
+      background: white;
+      padding: 10px 20px;
+      text-align: center;
+      font-family: Arial, sans-serif;
+      font-size: 20px;
+      font-weight: bold;
+      border-bottom: 1px solid #ccc;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+      z-index: 1100;
+    }
+
+    .opacity-control {
+      position: absolute;
+      top: 140px;
+      left: 10px;
+      background: white;
+      border-radius: 5px;
+      box-shadow: 0 0 5px rgba(0,0,0,0.3);
+      font-family: Arial, sans-serif;
+      width: 150px;
+      user-select: none;
+      z-index: 1000;
+    }
+
+    .opacity-header {
+      background: #f0f0f0;
+      padding: 8px 12px;
+      cursor: pointer;
+      font-weight: bold;
+      font-size: 14px;
+      border-bottom: 1px solid #ccc;
+    }
+
+    .opacity-body {
+      padding: 12px;
+      display: none;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="titulo">🌎 Mapa de estaciones meteorológicas de Bogotá D.C.</div>
+  <div id="map"></div>
+
+  <div class="opacity-control">
+    <div class="opacity-header">⚙ Opacidad ▼</div>
+    <div class="opacity-body">
+      <label for="sliderWMTS">Opacidad Ortofoto</label>
+      <input type="range" id="sliderWMTS" min="0" max="1" step="0.1" value="1">
+
+      <label for="sliderWFS" style="margin-top:10px;">Opacidad Localidades</label>
+      <input type="range" id="sliderWFS" min="0" max="1" step="0.1" value="0.5">
+    </div>
+  </div>
+
+  <!-- 1️⃣ Leaflet primero -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin="">
+  </script>
+
+  <!-- 2️⃣ Plugin Leaflet Providers (debe ir DESPUÉS de Leaflet) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet-providers/1.13.0/leaflet-providers.min.js"></script>
+
+  <!-- 3️⃣ Plugin Leaflet AJAX -->
+  <script src="https://unpkg.com/leaflet-ajax/dist/leaflet.ajax.min.js"></script>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+
+      // =====================================
+      // 1. Inicialización del mapa
+      // =====================================
+      const map = L.map('map').setView([4.65, -74.1], 13);
+
+      // =====================================
+      // 2. Capas base (de leaflet-providers)
+      // =====================================
+      const baseLayers = {
+        "OpenStreetMap": L.tileLayer.provider('OpenStreetMap.Mapnik'),
+        "Esri Satélite": L.tileLayer.provider('Esri.WorldImagery'),
+        "OpenTopoMap": L.tileLayer.provider('OpenTopoMap'),
+        "Carto Light": L.tileLayer.provider('CartoDB.Positron')
+      };
+
+      baseLayers["OpenStreetMap"].addTo(map);
+
+      // =====================================
+      // 3. Capa WMTS Bogotá
+      // =====================================
+      const wmtsBogota = L.tileLayer(
+        'https://serviciosgis.catastrobogota.gov.co/arcgis/rest/services/imagenes/Ortho2017/MapServer/WMTS/tile/1.0.0/imagenes_Ortho2017/default/GoogleMapsCompatible/{z}/{y}/{x}',
+        {
+          tileSize: 256,
+          maxZoom: 19,
+          opacity: 1,
+          attribution: '&copy; <a href="https://catastrobogota.gov.co/">Catastro Bogotá</a> - Ortho 2017'
+        }
+      ).addTo(map);
+
+      // =====================================
+      // 4. Capa GeoJSON Localidades (WFS)
+      // =====================================
+      const wfsLocalidades = new L.GeoJSON.AJAX(
+        'https://serviciosgis.catastrobogota.gov.co/arcgis/services/ordenamientoterritorial/localidad/MapServer/WFSServer?service=WFS&version=2.0.0&request=GetFeature&typeName=ordenamientoterritorial_localidad:Localidad&outputFormat=GEOJSON',
+        {
+          style: {
+            color: '#0055FF',
+            weight: 2,
+            fillColor: '#3399FF',
+            fillOpacity: 0.5
+          },
+          onEachFeature: (feature, layer) => {
+            if (feature.properties) {
+              const props = Object.entries(feature.properties)
+                .map(([k, v]) => `<b>${k}</b>: ${v}`)
+                .join('<br>');
+              layer.bindPopup(props);
+            }
+          }
+        }
+      ).addTo(map);
+
+      // =====================================
+      // 5. Capa GeoJSON Estaciones
+      // =====================================
+      const estacionIcon = L.icon({
+        iconUrl: 'Estacion.png',
+        iconSize: [32, 32],
+        iconAnchor: [16, 32],
+        popupAnchor: [0, -32]
+      });
+
+      const overlayMaps = {
+        "Ortofoto Bogotá 2017": wmtsBogota,
+        "Localidades WFS": wfsLocalidades
+      };
+
+      fetch('estaciones.geojson')
+        .then(res => res.json())
+        .then(data => {
+          const estaciones = L.geoJSON(data, {
+            pointToLayer: (f, latlng) => L.marker(latlng, { icon: estacionIcon }),
+            onEachFeature: (f, layer) => {
+              if (f.properties) {
+                const props = Object.entries(f.properties)
+                  .map(([key, value]) => `<b>${key}</b>: <span style="word-wrap: break-word; white-space: normal;">${value}</span>`)
+                  .join('<br>');
+                layer.bindPopup(props);
+              }
+            }
+          }).addTo(map);
+
+          map.fitBounds(estaciones.getBounds());
+          overlayMaps["Estaciones"] = estaciones;
+          layerControl.addOverlay(estaciones, "Estaciones");
+        });
+
+      // =====================================
+      // 6. Control de capas
+      // =====================================
+      const layerControl = L.control.layers(baseLayers, overlayMaps, { collapsed: true }).addTo(map);
+
+      // =====================================
+      // 7. Control de opacidad
+      // =====================================
+      const sliderWMTS = document.getElementById('sliderWMTS');
+      const sliderWFS = document.getElementById('sliderWFS');
+      const opacityHeader = document.querySelector('.opacity-header');
+      const opacityBody = document.querySelector('.opacity-body');
+
+      sliderWMTS.addEventListener('input', e => wmtsBogota.setOpacity(parseFloat(e.target.value)));
+      sliderWFS.addEventListener('input', e => {
+        const op = parseFloat(e.target.value);
+        wfsLocalidades.setStyle({ fillOpacity: op, opacity: op });
+      });
+
+      opacityHeader.addEventListener('click', () => {
+        const visible = opacityBody.style.display === 'block';
+        opacityBody.style.display = visible ? 'none' : 'block';
+        opacityHeader.textContent = visible ? '⚙ Opacidad ▼' : '⚙ Opacidad ▲';
+      });
+
+      // =====================================
+      // 8. Escala métrica
+      // =====================================
+      L.control.scale().addTo(map);
+    });
+  </script>
+</body>
+</html>
